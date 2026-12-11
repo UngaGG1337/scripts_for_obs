@@ -1,0 +1,181 @@
+<!--  _   _ _   _  ____    _      
+    | | | | \ | |/ ___|  / \  
+    | | | |  \| | |  _  / _ \ 
+    | | | | |\  | |_| |/ ___ \
+     \___/|_| \_|\____/_/   \_ -->
+
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Twitch Followers (GraphQL)</title>
+    <style>
+        html, body {
+            margin: 0;
+            padding: 0;
+            background: transparent;
+            overflow: hidden;
+        }
+        body {
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+        }
+        .badge {
+            --size: 180px;
+            position: relative;
+            width: var(--size);
+            height: var(--size);
+            border-radius: 50%;
+            background: #9146ff;
+            color: #fff;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: calc(var(--size) * 0.05);
+            box-shadow:
+                0 0 0 calc(var(--size) * 0.035) rgba(255, 255, 255, 0.92),
+                0 6px 18px rgba(0, 0, 0, 0.35);
+            transition: transform 0.25s ease;
+        }
+        .badge.bump { transform: scale(1.06); }
+        .icon {
+            width: calc(var(--size) * 0.26);
+            height: calc(var(--size) * 0.26);
+            fill: currentColor;
+        }
+        .count {
+            font-weight: 800;
+            line-height: 1;
+            letter-spacing: -0.02em;
+            font-variant-numeric: tabular-nums;
+            font-size: calc(var(--size) * 0.30);
+            text-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+        }
+        .count.len-5 { font-size: calc(var(--size) * 0.25); }
+        .count.len-6 { font-size: calc(var(--size) * 0.21); }
+        .count.len-7 { font-size: calc(var(--size) * 0.18); }
+        .error-dot {
+            position: absolute;
+            top: 8%;
+            right: 8%;
+            width: calc(var(--size) * 0.09);
+            height: calc(var(--size) * 0.09);
+            border-radius: 50%;
+            background: #ff4d4d;
+            box-shadow: 0 0 0 2px #fff;
+            display: none;
+        }
+        .badge.has-error .error-dot { display: block; }
+        @media (prefers-reduced-motion: reduce) {
+            .badge { transition: none; }
+        }
+    </style>
+</head>
+<body>
+    <div class="badge" id="badge">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M11.64 5.93h1.43v4.28h-1.43m3.93-4.28H17v4.28h-1.43M7 2L3.43 5.57v12.86h4.28V22l3.57-3.57h2.85L20.57 12V2m-1.43 9.29l-2.85 2.85h-2.86l-2.5 2.5v-2.5H7.71V3.43h11.43Z"/>
+        </svg>
+        <div class="count" id="count">—</div>
+        <div class="error-dot" id="errorDot"></div>
+    </div>
+    <script>
+        // ==========================================
+        // НАСТРОЙКИ — впиши свой никнейм на Twitch
+        // ==========================================
+        const CHANNEL_LOGIN = "unga1337"; // <-- Твой ник, маленькими буквами
+
+        // ==========================================
+        // КОД — ниже менять ничего не нужно
+        // ==========================================
+        const GQL_URL = "https://gql.twitch.tv/gql";
+        // Публичный Client-ID, который использует сам сайт Twitch
+        const CLIENT_ID = "kimne78kx3ncx6brgo4mv6wki5h1ko";
+        
+        const badgeEl = document.getElementById("badge");
+        const countEl = document.getElementById("count");
+        let lastValue = null;
+
+        function setError(message) {
+            badgeEl.classList.add("has-error");
+            console.error("[Twitch Followers GQL] " + message);
+        }
+
+        function clearError() {
+            badgeEl.classList.remove("has-error");
+        }
+
+        function render(value) {
+            const text = String(value);
+            countEl.textContent = value.toLocaleString("ru-RU");
+            countEl.className = "count" + (text.length >= 5 ? " len-" + Math.min(text.length, 7) : "");
+
+            if (lastValue !== null && value !== lastValue) {
+                badgeEl.classList.add("bump");
+                setTimeout(() => badgeEl.classList.remove("bump"), 300);
+            }
+            lastValue = value;
+        }
+
+        async function fetchFollowers() {
+            try {
+                // GraphQL-запрос: получаем пользователя по логину и его фолловеров
+                const query = `
+                    query($name: String!) {
+                        user(login: $name) {
+                            followers {
+                                totalCount
+                            }
+                        }
+                    }
+                `;
+
+                const response = await fetch(GQL_URL, {
+                    method: "POST",
+                    headers: {
+                        "Client-ID": CLIENT_ID,
+                        "Content-Type": "application/json"
+                    },
+                    body: JSON.stringify({
+                        query: query,
+                        variables: { name: CHANNEL_LOGIN.toLowerCase() }
+                    })
+                });
+
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+                }
+
+                const json = await response.json();
+                
+                // Проверяем, что в ответе есть нужные данные
+                if (json.errors) {
+                    throw new Error(json.errors[0]?.message || "GraphQL error");
+                }
+                if (!json.data || !json.data.user || !json.data.user.followers) {
+                    throw new Error("Пользователь не найден или данные скрыты");
+                }
+
+                const totalCount = json.data.user.followers.totalCount;
+                if (typeof totalCount !== "number") {
+                    throw new Error("Поле totalCount отсутствует");
+                }
+
+                render(totalCount);
+                clearError();
+            } catch (err) {
+                setError(err.message || err);
+            }
+        }
+
+        // Запускаем сразу и обновляем каждые 30 секунд
+        fetchFollowers();
+        setInterval(fetchFollowers, 30000);
+    </script>
+</body>
+</html>
